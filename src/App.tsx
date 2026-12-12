@@ -1,102 +1,41 @@
-
-import { useState, useEffect } from "react"
+import { useEffect, useState } from "react"
+import { api } from "./api"
+import MovieCard from "./components/MovieCard"
 import Search from "./components/Search"
-import type { Movie, MovieResponse } from "./types/movie"
 import Spinner from "./components/Spinner"
+import Trending from "./components/Trending"
+import type { Results } from "./types/movie"
 
-const API_BASE_URL = "https://www.omdbapi.com"
-const API_KEY = import.meta.env.VITE_OMDB_API_KEY
+type State = { query: string } & (Results | { error: string })
 
-const FEATURED_MOVIES = [
-  "tt0816692", // Interstellar
-  "tt1375666", // Inception
-  "tt0468569", // The Dark Knight
-  "tt15398776", // Oppenheimer
-  "tt15239678", // Dune: Part Two
-  "tt4154796", // Avengers: Endgame
-  "tt0133093", // The Matrix
-  "tt0137523", // Fight Club
-  "tt10872600", // Spider-Man: No Way Home
-  "tt0499549", // Avatar
-]
-
-const App = () => {
+export default function App() {
   const [searchTerm, setSearchTerm] = useState("")
-  const [errorMessage, setErrorMessage] = useState("")
-  const [movieList, setMovieList] = useState<Movie[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  const [state, setState] = useState<State>()
+  const [revision, setRevision] = useState(0)
+  const query = searchTerm.trim().toLowerCase()
 
   useEffect(() => {
+    if (query.length === 1) return
     const controller = new AbortController()
-
-    const fetchMovies = async (query: string) => {
-      setIsLoading(true)
-      setErrorMessage("")
-
+    const timer = setTimeout(async () => {
       try {
-        if (query.trim()) {
-          const endpoint = `${API_BASE_URL}/?apikey=${API_KEY}&s=${encodeURIComponent(query.trim())}&type=movie`
-
-          const response = await fetch(endpoint, {
-            signal: controller.signal,
-          })
-
-          const data: MovieResponse = await response.json()
-
-          if (!response.ok || data.Response === "False") {
-            throw new Error(data.Error || "Failed to fetch movies")
-          }
-
-          setMovieList(data.Search || [])
-        } else {
-          const movies = await Promise.all(
-            FEATURED_MOVIES.map(async (id) => {
-              const endpoint = `${API_BASE_URL}/?apikey=${API_KEY}&i=${id}`
-
-              const response = await fetch(endpoint, {
-                signal: controller.signal,
-              })
-
-              const data = await response.json()
-
-              if (!response.ok || data.Response === "False") {
-                throw new Error(data.Error || "Failed to fetch movie")
-              }
-
-              return data as Movie
-            })
-          )
-
-          setMovieList(movies)
-        }
+        const path = query ? "/search?q=" + encodeURIComponent(query) : "/featured"
+        const results = await api<Results>(path, controller.signal, Boolean(query))
+        if (controller.signal.aborted) return
+        setState({ query, ...results })
+        if (results.recorded) setRevision(value => value + 1)
       } catch (error) {
         if (controller.signal.aborted) return
-
-        console.error("Error fetching movies:", error)
-
-        setErrorMessage(
-          error instanceof Error
-            ? error.message
-            : "Error fetching movies. Please try again later."
-        )
-
-        setMovieList([])
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsLoading(false)
-        }
+        const message = error instanceof Error && error.name === "Error"
+          ? error.message : "Unable to load movies. Please try again."
+        setState({ query, error: message })
       }
-    }
-
-    const timeout = setTimeout(() => {
-      fetchMovies(searchTerm)
-    }, 500)
-
+    }, query ? 500 : 0)
     return () => {
-      clearTimeout(timeout)
+      clearTimeout(timer)
       controller.abort()
     }
-  }, [searchTerm])
+  }, [query])
 
   return (
     <main>
@@ -113,52 +52,37 @@ const App = () => {
 
           <Search
             searchTerm={searchTerm}
-            setSearchTerm={setSearchTerm}
+            setSearchTerm={value => {
+              if (value.trim().toLowerCase() !== query) setState(undefined)
+              setSearchTerm(value)
+            }}
           />
         </header>
 
-        <section className="all-movies">
-          <h2>
-            {searchTerm.trim() ? "Search Results" : "Featured Movies"}
-          </h2>
+        <Trending revision={revision} />
 
-          {isLoading ? (
+        <section className="all-movies mt-10" aria-live="polite">
+          <h2>{query ? "Search Results" : "Featured Movies"}</h2>
+          {query.length === 1 ? (
+            <p className="text-light-200">Enter at least two characters.</p>
+          ) : state?.query !== query ? (
             <Spinner />
-          ) : errorMessage ? (
-            <p className="text-red-500">{errorMessage}</p>
+          ) : "error" in state ? (
+            <p className="text-red-500">{state.error}</p>
+          ) : !state.movies.length ? (
+            <p className="text-light-200">No movies found.</p>
           ) : (
-            <ul>
-              {movieList.map((movie) => (
-                <li key={movie.imdbID} className="movie-card">
-                  <img
-                    src={
-                      movie.Poster !== "N/A"
-                        ? movie.Poster
-                        : "/no-poster.png"
-                    }
-                    alt={movie.Title}
-                    loading="lazy"
-                  />
-
-                  <div className="mt-4">
-                    <h3>{movie.Title}</h3>
-
-                    <div className="content">
-                      <p className="year">{movie.Year}</p>
-
-                      <span>•</span>
-
-                      <p className="lang capitalize">{movie.Type}</p>
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <>
+              {state.recorded === false && (
+                <p className="text-light-200">The ranking update couldn’t be confirmed.</p>
+              )}
+              <ul>
+                {state.movies.map(movie => <MovieCard key={movie.imdbID} movie={movie} />)}
+              </ul>
+            </>
           )}
         </section>
       </div>
     </main>
   )
 }
-
-export default App
