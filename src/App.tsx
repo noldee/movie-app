@@ -1,29 +1,40 @@
 import { useEffect, useState } from "react"
-import { api } from "./api"
+import { getMovies } from "./omdb"
+import { loadRanking, recordSearch } from "./ranking"
 import MovieCard from "./components/MovieCard"
 import Search from "./components/Search"
 import Spinner from "./components/Spinner"
 import Trending from "./components/Trending"
-import type { Results } from "./types/movie"
+import type { Movie } from "./types/movie"
 
-type State = { query: string } & (Results | { error: string })
+type State = { query: string } & ({ movies: Movie[] } | { error: string })
 
 export default function App() {
   const [searchTerm, setSearchTerm] = useState("")
   const [state, setState] = useState<State>()
-  const [revision, setRevision] = useState(0)
+  const [ranking, setRanking] = useState(loadRanking)
+  const [featured, setFeatured] = useState<Movie[]>([])
   const query = searchTerm.trim().toLowerCase()
+
+  useEffect(() => {
+    if (!ranking.length) return
+    try {
+      localStorage.setItem("movie-app:ranking", JSON.stringify(ranking))
+    } catch {
+      // Keep the ranking in memory when browser storage is disabled.
+    }
+  }, [ranking])
 
   useEffect(() => {
     if (query.length === 1) return
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const path = query ? "/search?q=" + encodeURIComponent(query) : "/featured"
-        const results = await api<Results>(path, controller.signal, Boolean(query))
+        const movies = await getMovies(query, controller.signal)
         if (controller.signal.aborted) return
-        setState({ query, ...results })
-        if (results.recorded) setRevision(value => value + 1)
+        setState({ query, movies })
+        if (!query) setFeatured(movies)
+        else if (movies.length) setRanking(current => recordSearch(current, movies[0]))
       } catch (error) {
         if (controller.signal.aborted) return
         const message = error instanceof Error && error.name === "Error"
@@ -59,7 +70,7 @@ export default function App() {
           />
         </header>
 
-        <Trending revision={revision} />
+        <Trending ranking={ranking} featured={featured} />
 
         <section className="all-movies mt-10" aria-live="polite">
           <h2>{query ? "Search Results" : "Featured Movies"}</h2>
@@ -70,16 +81,14 @@ export default function App() {
           ) : "error" in state ? (
             <p className="text-red-500">{state.error}</p>
           ) : !state.movies.length ? (
-            <p className="text-light-200">No movies found.</p>
+            <div className="text-light-200">
+              <p>No movies found.</p>
+              <img className="mt-4 w-48 rounded-lg" src="/no-movie.png" alt="No movie found" />
+            </div>
           ) : (
-            <>
-              {state.recorded === false && (
-                <p className="text-light-200">The ranking update couldn’t be confirmed.</p>
-              )}
-              <ul>
-                {state.movies.map(movie => <MovieCard key={movie.imdbID} movie={movie} />)}
-              </ul>
-            </>
+            <ul>
+              {state.movies.map(movie => <MovieCard key={movie.imdbID} movie={movie} />)}
+            </ul>
           )}
         </section>
       </div>

@@ -1,51 +1,28 @@
-import { useEffect, useState } from "react"
-import { api } from "../api"
-import type { Trend } from "../types/movie"
+import type { Movie } from "../types/movie"
+import type { RankedMovie } from "../ranking"
 import Poster from "./Poster"
-import Spinner from "./Spinner"
 
-export default function Trending({ revision }: { revision: number }) {
-  const [movies, setMovies] = useState<Trend[]>()
-  const [error, setError] = useState(false)
+export default function Trending({ ranking, featured }: { ranking: RankedMovie[]; featured: Movie[] }) {
+  const movies = ranking.length ? ranking : featured
+    .filter(movie => Number(movie.imdbRating) > 0)
+    .sort((a, b) => Number(b.imdbRating) - Number(a.imdbRating))
 
-  useEffect(() => {
-    const controller = new AbortController()
-    const timer = setTimeout(async () => {
-      try {
-        const rows = await api<Trend[]>("/trending", controller.signal)
-        if (!controller.signal.aborted) {
-          setMovies(rows)
-          setError(false)
-        }
-      } catch {
-        if (!controller.signal.aborted) setError(true)
-      }
-    }, 0)
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [revision])
+  if (!movies.length) return null
 
   return (
-    <section className="trending" aria-live="polite">
+    <section className="trending">
       <h2>Trending Movies</h2>
-      {error ? (
-        <p className="text-light-200">Trending movies are currently unavailable.</p>
-      ) : !movies ? (
-        <Spinner />
-      ) : movies.length === 0 ? (
-        <p className="text-light-200">Search for movies to start this app’s ranking.</p>
-      ) : (
-        <ul aria-label="Most searched movies in this app">
-          {movies.map((movie, index) => (
-            <li key={movie.movie_id}>
-              <p>{index + 1}</p>
-              <Poster url={movie.poster_url} title={movie.title} />
-            </li>
-          ))}
-        </ul>
-      )}
+      <p className="text-light-200">
+        {ranking.length ? "Most searched in this browser" : "Top IMDb ratings among featured movies"}
+      </p>
+      <ul>
+        {movies.slice(0, 5).map((movie, index) => (
+          <li key={movie.imdbID}>
+            <p>{index + 1}</p>
+            <Poster url={movie.Poster} title={movie.Title} />
+          </li>
+        ))}
+      </ul>
     </section>
   )
 }
